@@ -65,6 +65,24 @@
   <footer class="toolbar" id="page-tools"></footer>
 </section>
 
+<!-- PHOTO SCAN: one camera photo per page -->
+<section id="v-shoot" class="view" hidden>
+  <header class="bar">
+    <button class="icon-btn" id="shoot-back" aria-label="Done"></button>
+    <div class="bar-title static" id="shoot-title"></div>
+    <button class="chip" id="shoot-live">Live</button>
+  </header>
+  <main class="shoot-stage">
+    <img id="shoot-img" alt="" hidden>
+    <div class="empty" id="shoot-empty"><h2>One photo per page</h2><p>Take a photo of the page. It is cropped, straightened and checked for sharpness, then the camera is ready for the next page.</p></div>
+  </main>
+  <div class="shoot-status" id="shoot-status"></div>
+  <footer class="dock">
+    <button class="btn primary wide" id="shoot-next"></button>
+    <button class="btn ghost wide" id="shoot-keep" hidden>Keep this page anyway</button>
+  </footer>
+</section>
+
 <!-- SCANNER -->
 <section id="v-scan" class="view scan" hidden>
   <div class="scan-stage" id="scan-stage">
@@ -118,6 +136,7 @@
 </section>
 
 <input type="file" id="file-input" accept="image/*" multiple hidden>
+<input type="file" id="cam-input" accept="image/*" capture="environment" hidden>
 <div id="sheet-root"></div>
 <div id="busy" hidden><div class="spinner"></div><div id="busy-text"></div></div>
 <div id="toast" hidden></div>

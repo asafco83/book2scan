@@ -53,7 +53,8 @@ function process(m) {
     }
     const s = V.quadSize(q);
     let W = Math.max(8, Math.round(s.w)), H = Math.max(8, Math.round(s.h));
-    if (W * H > MAX_AREA) { const f = Math.sqrt(MAX_AREA / (W * H)); W = Math.floor(W * f); H = Math.floor(H * f); }
+    const cap = o.maxArea || MAX_AREA; // the page must still fit one canvas to be encoded
+    if (W * H > cap) { const f = Math.sqrt(cap / (W * H)); W = Math.floor(W * f); H = Math.floor(H * f); }
     let px = warp(src, sw, sh, q, W, H, geom);
     enhance(px, W, H, o.filter || 'clean');
     const r = rotate(px, W, H, o.rotation || 0);

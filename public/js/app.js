@@ -30,7 +30,7 @@ const I = {
 };
 
 /* ---------------- settings ---------------- */
-const settings = Object.assign({ pace: 'tap', flatten: true, mode: 'single', filter: 'clean', strict: 'standard', rtl: false, sound: true, deviceId: '' },
+const settings = Object.assign({ scanMode: 'photo', pace: 'tap', flatten: true, mode: 'single', filter: 'clean', strict: 'standard', rtl: false, sound: true, deviceId: '' },
   JSON.parse(localStorage.getItem('b2s') || '{}'));
 const saveSettings = () => localStorage.setItem('b2s', JSON.stringify(settings));
 // abs: lowest acceptable edge acutance; rel: fraction of the best sharpness this camera has shown.
@@ -108,14 +108,35 @@ const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width
 const toBlob = (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Could not encode image (out of memory?)')), 'image/jpeg', q));
 function rgbaCanvas(buf, w, h) { const c = mkCanvas(w, h); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(buf), w, h), 0, 0); return c; }
 function thumbCanvas(c) { const k = Math.min(1, 420 / Math.max(c.width, c.height)), t = mkCanvas(Math.round(c.width * k), Math.round(c.height * k)); const x = t.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, t.width, t.height); return t; }
-async function decode(blob) {
+/** Largest canvas this browser really gives us (older iOS stops at 16.7 MP). Probed once. */
+let maxArea = 0;
+function canvasLimit() {
+  if (maxArea) return maxArea;
+  maxArea = 16e6;
+  try {
+    const c = mkCanvas(6200, 8200), x = c.getContext('2d'); x.fillStyle = '#f00'; x.fillRect(6199, 8199, 1, 1);
+    if (x.getImageData(6199, 8199, 1, 1).data[3] === 255) maxArea = 50e6;
+    c.width = c.height = 0;
+  } catch { /* keep the safe limit */ }
+  return maxArea;
+}
+/** Decode a photo to raw pixels at its full size. Read in tiles, so a 48 MP photo never needs one giant canvas. */
+async function decodePixels(blob) {
   const url = URL.createObjectURL(blob);
   try {
     const img = new Image(); img.src = url; await img.decode();
-    const w = img.naturalWidth, h = img.naturalHeight, f = Math.min(1, Math.sqrt(16e6 / (w * h)));
-    const c = mkCanvas(Math.floor(w * f), Math.floor(h * f));
-    c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, c.width, c.height);
-    return c;
+    const w = img.naturalWidth, h = img.naturalHeight;
+    if (w * h > 64e6) throw new Error('photo is larger than 64 MP');
+    const data = new Uint8ClampedArray(w * h * 4), T = 2048, c = mkCanvas(Math.min(T, w), Math.min(T, h)), x = c.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#fff';
+    for (let ty = 0; ty < h; ty += T) for (let tx = 0; tx < w; tx += T) {
+      const tw = Math.min(T, w - tx), th = Math.min(T, h - ty);
+      x.fillRect(0, 0, tw, th); x.drawImage(img, tx, ty, tw, th, 0, 0, tw, th);
+      const d = x.getImageData(0, 0, tw, th).data;
+      for (let r = 0; r < th; r++) data.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((ty + r) * w + tx) * 4);
+    }
+    c.width = c.height = 0;
+    return { buf: data.buffer, w, h };
   } finally { URL.revokeObjectURL(url); }
 }
 
@@ -132,6 +153,7 @@ worker.onerror = (e) => { for (const j of jobs.values()) j.rej(new Error(e.messa
 function runJob(buf, sw, sh, opts, onVerdict) {
   return new Promise((res, rej) => {
     const id = uid(); jobs.set(id, { res, rej, onVerdict, soft: !!opts.gate?.soft });
+    opts.maxArea = canvasLimit();
     worker.postMessage({ id, buf, sw, sh, opts }, [buf]);
   });
 }
@@ -160,7 +182,7 @@ $('#lib-new').onclick = async () => {
   const book = { id: uid(), title, created: Date.now(), updated: Date.now(), pageIds: [] };
   await DB.put('books', book);
   navigator.storage?.persist?.().catch(() => {});
-  await openBook(book.id); openScanner();
+  await openBook(book.id); settings.scanMode === 'photo' ? openShoot(null, false) : openScanner();
 };
 
 /* =====================================================================
@@ -183,7 +205,7 @@ function renderBook() {
   });
 }
 $('#book-back').onclick = openLibrary;
-$('#book-scan').onclick = () => openScanner();
+$('#book-scan').onclick = () => startScan();
 $('#book-export').onclick = exportPdf;
 $('#book-title').onclick = renameBook;
 async function renameBook() {
@@ -283,7 +305,7 @@ $('#page-img').ondblclick = () => { zoomMode = zoomMode === 'fit' ? '1' : 'fit';
 $('#page-back').onclick = () => { renderBook(); show('book'); };
 const tool = (icon, label, run) => el('button', { class: 'tool', onclick: run }, el('span', { html: icon }), el('span', {}, label));
 $('#page-tools').append(
-  tool(I.camera, 'Rescan', () => openScanner(cur.pages[cur.idx].id)),
+  tool(I.camera, 'Rescan', () => startScan(cur.pages[cur.idx].id)),
   tool(I.crop, 'Crop', () => openCrop()),
   tool(I.filter, 'Look', () => { const p = cur.pages[cur.idx]; menu('Page look', [...FILTERS.map(([v, l, n]) => ({ label: l, note: n, active: p.filter === v, run: () => reprocess(p, { filter: v }) })),
     { label: p.flat === false ? 'Straighten text: off' : 'Straighten text: on', note: 'Deskew, flatten curved lines, even out margins. Tap to switch.', run: () => reprocess(p, { flat: p.flat === false }) }]); }),
@@ -311,12 +333,10 @@ async function movePage(a, b) {
 /** Re-run straighten/clean from the stored original with a new crop, look or rotation. */
 async function reprocess(p, change) {
   busy('Processing…');
-  let c;
   try {
     const orig = await DB.blob('orig:' + p.origId); if (!orig) throw new Error('Original photo is missing');
-    c = await decode(orig);
-    const img = c.getContext('2d').getImageData(0, 0, c.width, c.height), next = { ...p, ...change };
-    const res = await runJob(img.data.buffer, c.width, c.height, { quads: [next.quad], filter: next.filter, rotation: next.rotation || 0, flatten: next.flat !== false });
+    const src = await decodePixels(orig), next = { ...p, ...change };
+    const res = await runJob(src.buf, src.w, src.h, { quads: [next.quad], filter: next.filter, rotation: next.rotation || 0, flatten: next.flat !== false });
     const r = res.pages[0], out = rgbaCanvas(r.buf, r.w, r.h);
     const blobs = { ['img:' + p.id]: await toBlob(out, JPEG_Q), ['thumb:' + p.id]: await toBlob(thumbCanvas(out), 0.8) };
     out.width = out.height = 0;
@@ -325,7 +345,7 @@ async function reprocess(p, change) {
     dropUrl('img:' + p.id); dropUrl('thumb:' + p.id);
     await openPage(cur.idx);
   } catch (e) { toast('Could not process: ' + e.message, 4000); }
-  finally { if (c) c.width = c.height = 0; busy(false); }
+  finally { busy(false); }
 }
 
 /* =====================================================================
@@ -563,7 +583,7 @@ async function capture(manual) {
 
 /** Encode and store the pages returned by the worker. `orig` is the untouched source frame. */
 async function saveResult(res, orig, replaceId) {
-  const origId = uid(), blobs = { ['orig:' + origId]: await toBlob(orig, JPEG_Q) }, metas = [];
+  const origId = uid(), blobs = { ['orig:' + origId]: orig instanceof Blob ? orig : await toBlob(orig, JPEG_Q) }, metas = [];
   for (const p of res.pages) {
     const id = uid(), c = rgbaCanvas(p.buf, p.w, p.h);
     blobs['img:' + id] = await toBlob(c, JPEG_Q); blobs['thumb:' + id] = await toBlob(thumbCanvas(c), 0.8);
@@ -576,6 +596,7 @@ async function saveResult(res, orig, replaceId) {
     await DB.save(cur.book, metas, blobs); await DB.removePages(cur.book, [old], cur.pages);
     S.replaceId = metas[0].id;
   } else { cur.pages.push(...metas); cur.book.pageIds = cur.pages.map(p => p.id); await DB.save(cur.book, metas, blobs); }
+  return metas;
 }
 
 /* ---- photos from the native camera / library (full sensor resolution on iPhone) ---- */
@@ -587,20 +608,83 @@ fileInput.onchange = async () => {
   let added = 0;
   for (let i = 0; i < files.length; i++) {
     busy(`Checking photo ${i + 1} of ${files.length}…`);
-    let c;
     try {
-      c = await decode(files[i]);
-      const img = c.getContext('2d').getImageData(0, 0, c.width, c.height);
-      const res = await runJob(img.data.buffer, c.width, c.height, { mode: replaceId ? 'single' : settings.mode, rtl: settings.rtl, filter: settings.filter, flatten: settings.flatten, gate: { need: nd, soft: true } });
+      const src = await decodePixels(files[i]);
+      const res = await runJob(src.buf, src.w, src.h, { mode: replaceId ? 'single' : settings.mode, rtl: settings.rtl, filter: settings.filter, flatten: settings.flatten, gate: { need: nd, soft: true } });
       if (!res.ok) { busy(false); if (!await confirmSheet('This photo is not sharp', `Sharpness ${Q(res.score)} — below the ${Q(res.need)} needed for crisp text. Retaking it is recommended.`, 'Keep it anyway', true)) continue; busy('Saving…'); }
-      await saveResult(res, c, replaceId && i === 0 ? replaceId : null); added++;
-    } catch (e) { toast('Could not read photo: ' + (e.message || e), 4000); }
-    finally { if (c) c.width = c.height = 0; }
+      await saveResult(res, files[i], replaceId && i === 0 ? replaceId : null); added++; // the photo file itself is kept as the original
+    } catch (e) { toast('Could not read photo: ' + (e.message || e), 5000); }
   }
   busy(false);
   if (view === 'scan') { if (replaceId && added) return closeScanner(); updateScanHead(); } else if (view === 'book') renderBook();
   if (added) toast(`${added} photo${added === 1 ? '' : 's'} added`);
 };
+
+/* =====================================================================
+   PHOTO SCAN — one photo per page with the phone's own camera (full sensor
+   resolution). Each photo is detected, straightened, cropped and checked;
+   when it passes, the camera is offered again for the next page.
+   ===================================================================== */
+const camInput = $('#cam-input');
+const shoot = { replaceId: null, pending: null, working: false, chain: Promise.resolve(), preview: '' };
+function startScan(replaceId = null) { settings.scanMode === 'photo' ? openShoot(replaceId, true) : openScanner(replaceId); }
+function openCamera() { camInput.value = ''; try { camInput.click(); } catch { /* the button stays available */ } }
+function openShoot(replaceId = null, fire = true) {
+  shoot.replaceId = replaceId; shoot.pending = null;
+  show('shoot'); renderShoot();
+  if (fire) openCamera(); // still inside the tap that brought us here, so the camera opens directly
+}
+function shootTarget() {
+  if (shoot.replaceId) return cur.pages.findIndex(p => p.id === shoot.replaceId) + 1;
+  return cur.pages.length + 1;
+}
+function renderShoot(status, cls) {
+  const n = cur.pages.length;
+  $('#shoot-title').textContent = `${cur.book.title} · ${n} page${n === 1 ? '' : 's'}`;
+  const next = $('#shoot-next');
+  next.textContent = shoot.pending ? `Retake page ${shootTarget()}` : shoot.replaceId ? `Retake page ${shootTarget()}` : `Photograph page ${shootTarget()}`;
+  next.disabled = shoot.working;
+  $('#shoot-keep').hidden = !shoot.pending;
+  if (status !== undefined) { const s = $('#shoot-status'); s.textContent = status; s.className = 'shoot-status ' + (cls || ''); }
+}
+function shootPreview(src) {
+  if (shoot.preview) URL.revokeObjectURL(shoot.preview);
+  shoot.preview = src instanceof Blob ? URL.createObjectURL(src) : '';
+  const img = $('#shoot-img'); img.hidden = !shoot.preview; $('#shoot-empty').hidden = !!shoot.preview;
+  if (shoot.preview) img.src = shoot.preview;
+}
+camInput.onchange = () => { const f = camInput.files[0]; camInput.value = ''; if (f) shoot.chain = shoot.chain.then(() => handleShot(f)); };
+async function handleShot(file) {
+  shoot.pending = null; shoot.working = true; shootPreview(file); renderShoot('Reading photo…', '');
+  try {
+    const src = await decodePixels(file), nd = GATE[settings.strict].abs, mp = (src.w * src.h / 1e6).toFixed(0);
+    renderShoot(`Checking sharpness of the ${mp} MP photo…`, '');
+    const res = await runJob(src.buf, src.w, src.h, { mode: shoot.replaceId ? 'single' : settings.mode, rtl: settings.rtl, filter: settings.filter, flatten: settings.flatten, gate: { need: nd, soft: true } }, (v) => {
+      if (!v.ok) return renderShoot(`Not sharp enough (${Q(v.score)} / ${Q(v.need)}) — preparing a preview…`, 'bad');
+      // Quality passed: the page is finished in the background while the next one is being photographed.
+      shoot.working = false; renderShoot(`Sharp ✓ (${Q(v.score)}) — straightening and cropping…`, 'ok');
+      if (view === 'shoot' && !shoot.replaceId) openCamera(); // works where the browser allows it; otherwise the button is one tap
+    });
+    const page = res.pages[0], out = rgbaCanvas(page.buf, page.w, page.h);
+    shootPreview(await toBlob(thumbCanvas(out), 0.85)); out.width = out.height = 0;
+    if (!res.ok) { shoot.pending = { res, file }; shoot.working = false; return renderShoot(`Not sharp enough: ${Q(res.score)}, needs ${Q(res.need)}. Retake it, holding the phone still.`, 'bad'); }
+    await commitShot(res, file);
+  } catch (e) { console.error(e); shoot.working = false; renderShoot('Could not process this photo: ' + (e.message || e), 'bad'); }
+}
+async function commitShot(res, file) {
+  const replaceId = shoot.replaceId, metas = await saveResult(res, file, replaceId), p = metas[0];
+  shoot.pending = null; shoot.working = false;
+  if (replaceId) { shoot.replaceId = null; toast('Page replaced'); return openPage(cur.pages.findIndex(x => x.id === p.id)); }
+  const n = cur.pages.length, bits = [`Page ${n} saved`, `${(p.w * p.h / 1e6).toFixed(1)} MP`, 'sharpness ' + Q(p.sharp.score)];
+  if (metas.length > 1) bits[0] = `Pages ${n - 1}–${n} saved`;
+  if (p.fix) bits.push(p.fix);
+  if (!res.detected) bits.push('page edges not found — whole photo kept, adjust the crop later');
+  renderShoot(bits.join(' · '), res.detected ? 'ok' : 'warn');
+}
+$('#shoot-next').onclick = () => openCamera();
+$('#shoot-keep').onclick = async () => { const p = shoot.pending; if (!p) return; shoot.working = true; renderShoot('Saving…', ''); try { await commitShot(p.res, p.file); } catch (e) { shoot.working = false; renderShoot('Could not save: ' + e.message, 'bad'); } };
+$('#shoot-back').onclick = () => { const id = shoot.replaceId; shoot.replaceId = null; shootPreview(null); if (id) return openPage(cur.pages.findIndex(p => p.id === id)); renderBook(); show('book'); };
+$('#shoot-live').onclick = () => { const id = shoot.replaceId; settings.scanMode = 'live'; saveSettings(); shootPreview(null); openScanner(id); };
 
 /* ---- tap to focus ---- */
 $('#scan-frame').addEventListener('click', async (e) => {
@@ -637,7 +721,7 @@ $('#scan-settings').onclick = () => sheet(async (box, close) => {
     else { const out = el('output', {}, String(+(+c.value).toFixed(2)));
       box.append(row(c.label, el('div', { class: 'range' }, el('input', { type: 'range', min: c.min, max: c.max, step: c.step, value: c.value, oninput: (e) => { out.textContent = String(+(+e.target.value).toFixed(2)); cam.set(c.prop, +e.target.value).catch(() => {}); if (c.prop === 'zoom') S.ref = 0; } }), out))); }
   }
-  box.append(el('button', { class: 'sheet-item', onclick: () => { close(); pickFiles(); } }, el('span', {}, 'Use the iPhone camera app instead'), el('small', {}, 'Full sensor resolution (12–48 MP). Each photo is still checked for sharpness.')),
+  box.append(el('button', { class: 'sheet-item', onclick: () => { close(); const id = S.replaceId; stopCamera(); S.replaceId = null; settings.scanMode = 'photo'; saveSettings(); openShoot(id, true); } }, el('span', {}, 'Switch to photo-per-page scanning'), el('small', {}, 'Full sensor resolution, up to 48 MP, kept at full size. Each photo is still checked for sharpness.')),
     el('button', { class: 'sheet-item cancel', onclick: close }, 'Done'));
 });
 
@@ -698,7 +782,7 @@ $('#crop-apply').onclick = () => {
 };
 
 /* ---------------- boot ---------------- */
-for (const [id, icon] of [['book-back', I.back], ['book-menu', I.more], ['page-back', I.back], ['scan-close', I.close], ['scan-torch', I.torch], ['scan-settings', I.sliders]]) $('#' + id).innerHTML = icon;
+for (const [id, icon] of [['book-back', I.back], ['book-menu', I.more], ['page-back', I.back], ['scan-close', I.close], ['shoot-back', I.back], ['scan-torch', I.torch], ['scan-settings', I.sliders]]) $('#' + id).innerHTML = icon;
 if ('serviceWorker' in navigator && !DEMO && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 openLibrary().catch((e) => { console.error(e); toast('Storage is unavailable: ' + e.message + '. Private Browsing cannot keep scans.', 6000); show('library'); });
-window.b2s = { S, settings, cam, V, runJob }; // for debugging
+window.b2s = { S, settings, cam, V, runJob, decodePixels, canvasLimit, shot: handleShot }; // for debugging
