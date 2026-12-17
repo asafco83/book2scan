@@ -432,7 +432,7 @@ function loop() {
   if (!S.running) return;
   nextFrame().then(() => {
     const now = performance.now();
-    if (S.running && !S.bursting && now - S.lastTick >= 90) { S.lastTick = now; try { tick(now); } catch (e) { console.error(e); } }
+    if (S.running && !S.bursting && now - S.lastTick >= 110) { S.lastTick = now; try { tick(now); } catch (e) { console.error(e); } }
     loop();
   });
 }
@@ -463,7 +463,7 @@ function scoreCanvas(ctx, vw, vh) {
 function tick(now) {
   const vw = video.videoWidth, vh = video.videoHeight; if (!vw || !vh) return;
   if (vw !== S.vw || vh !== S.vh) { S.vw = vw; S.vh = vh; layoutFrame(); S.ref = 0; S.ema = -1; S.prev = null; S.quad = null; }
-  const k = 320 / Math.max(vw, vh), aw = Math.max(8, Math.round(vw * k)), ah = Math.max(8, Math.round(vh * k));
+  const k = 256 / Math.max(vw, vh), aw = Math.max(8, Math.round(vw * k)), ah = Math.max(8, Math.round(vh * k));
   if (aCan.width !== aw || aCan.height !== ah) { aCan.width = aw; aCan.height = ah; S.prev = null; }
   actx.drawImage(video, 0, 0, aw, ah);
   const d = actx.getImageData(0, 0, aw, ah).data, n = aw * ah, white = new Uint8Array(n), luma = new Uint8Array(n);
@@ -473,7 +473,7 @@ function tick(now) {
   S.prev = luma;
 
   // --- page outline ---
-  const det = V.detectQuad(white, aw, ah), quad = det.quad && det.quad.map(p => ({ x: p.x / aw, y: p.y / ah }));
+  const det = V.detectQuad(white, aw, ah, S.replaceId ? 'single' : settings.mode), quad = det.quad && det.quad.map(p => ({ x: p.x / aw, y: p.y / ah }));
   S.hint = det.hint;
   if (quad) {
     let delta = 1;
@@ -506,7 +506,7 @@ function tick(now) {
   } else { poly.setAttribute('points', ''); gut.style.display = 'none'; }
 
   if (S.busy) setPill('Processing…', 'ok');
-  else if (!S.quad) setPill(det.hint === 'edge' ? 'Show the whole page — move back a little' : det.hint === 'small' ? 'Move closer to the page' : auto() ? 'Point at a page on a darker surface' : 'No page found — shutter saves the full frame', '');
+  else if (!S.quad) setPill(det.hint === 'small' ? 'Move closer to the page' : auto() ? (settings.mode === 'spread' && !S.replaceId ? 'Centre the open book in the frame' : 'Centre one page in the frame') : 'No page found — shutter saves the full frame', '');
   else if (auto() && !S.armed) setPill(settings.pace === 'tap' ? 'Saved ✓  turn the page, then tap' : 'Turn the page', 'ok');
   else if (steady < 300) setPill('Hold steady', 'warn');
   else if (!sharpOk) setPill(S.lowSince && now - S.lowSince > 5000 ? `Still soft (${Q(S.ema)} / ${Q(nd)}) — add light, or move back a little` : `Focusing… ${Q(S.ema)} / ${Q(nd)}`, 'warn');
@@ -688,7 +688,7 @@ $('#crop-auto').onclick = () => {
   x.drawImage(crop.img, 0, 0, w, h);
   const d = x.getImageData(0, 0, w, h).data, white = new Uint8Array(w * h);
   for (let i = 0, j = 0; i < w * h; i++, j += 4) white[i] = Math.min(d[j], d[j + 1], d[j + 2]);
-  const det = V.detectQuad(white, w, h);
+  const det = V.detectQuad(white, w, h, 'single');
   if (det.quad) { crop.quad = det.quad.map(p => ({ x: p.x / w, y: p.y / h })); layoutCrop(); } else toast('No page outline found — drag the corners by hand');
 };
 $('#crop-apply').onclick = () => {

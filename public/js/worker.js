@@ -18,7 +18,7 @@ function process(m) {
   } else {
     const k = Math.max(1, Math.ceil(Math.max(sw, sh) / 512));
     const dw = Math.floor(sw / k), dh = Math.floor(sh / k);
-    const det = V.detectQuad(downWhite(src, sw, k, dw, dh), dw, dh);
+    const det = V.detectQuad(downWhite(src, sw, k, dw, dh), dw, dh, o.mode);
     let q;
     if (det.quad) q = det.quad.map(p => ({ x: p.x * k, y: p.y * k }));
     else if (o.hintQuad) q = o.hintQuad.map(p => ({ x: p.x * sw, y: p.y * sh }));
@@ -320,9 +320,9 @@ function skewAngle(bin, W, H) {
   const s0 = score(0); let best = 0, bs = s0;
   for (let a = -8; a <= 8; a += 0.5) { if (!a) continue; const v = score(a); if (v > bs) { bs = v; best = a; } }
   let fine = best;
-  for (let a = best - 0.5; a <= best + 0.5; a += 0.05) { const v = score(a); if (v > bs) { bs = v; fine = a; } }
+  for (let a = best - 0.5; a <= best + 0.5; a += 0.025) { const v = score(a); if (v > bs) { bs = v; fine = a; } }
   if (bs < s0 * 1.4) return 0; // no clear winner (curved lines, pictures): leave it to the dewarp step
-  return Math.abs(fine) < 0.12 ? 0 : fine;
+  return Math.abs(fine) < 0.04 ? 0 : fine;
 }
 function bil(g, W, H, x, y) {
   if (x < 0 || y < 0 || x > W - 1 || y > H - 1) return 255;

@@ -222,92 +222,129 @@
     return [s[k], s[(k + 1) % 4], s[(k + 2) % 4], s[(k + 3) % 4]]; // TL, TR, BR, BL (clockwise on screen)
   }
 
-  /** Returns { quad: [TL,TR,BR,BL] in px | null, hint: ''|'none'|'edge'|'small' } */
-  function detectQuad(white, w, h) {
+  /* ---- line-based page finder ------------------------------------------------
+     A book page is rarely a clean bright blob: the facing page is just as white,
+     and desks, hands and other pages touch it. What a page always has is four
+     long, straight borders around the middle of the frame. So: build an "edge
+     evidence" map, then walk outward from the centre on each side and take the
+     first long straight line. The gutter counts as a border (thin dark line).   */
+  function morph1(src, w, h, r, isMax, vertical) { // 1-D max/min filter along one axis
+    const dst = new Uint8Array(w * h), L = vertical ? h : w, N = vertical ? w : h, sa = vertical ? w : 1, sc = vertical ? 1 : w;
+    for (let c = 0; c < N; c++) for (let t = 0; t < L; t++) {
+      const a = t - r < 0 ? 0 : t - r, b = t + r >= L ? L - 1 : t + r; let m = src[c * sc + a * sa];
+      if (isMax) { for (let k = a + 1; k <= b; k++) { const v = src[c * sc + k * sa]; if (v > m) m = v; } }
+      else { for (let k = a + 1; k <= b; k++) { const v = src[c * sc + k * sa]; if (v < m) m = v; } }
+      dst[c * sc + t * sa] = m;
+    }
+    return dst;
+  }
+  /** Edge evidence for borders running along `vertical` lines (or horizontal ones). */
+  function evidence(closed, src, w, h, vertical, gain, useValley) {
+    const E = new Uint8Array(w * h), sc = vertical ? 1 : w, N = vertical ? w : h, L = vertical ? h : w, sa = vertical ? w : 1;
+    let V = null;
+    if (useValley) { const r = Math.max(3, Math.round(Math.max(w, h) / 50)); V = morph1(morph1(src, w, h, r, true, vertical), w, h, r, false, vertical); }
+    for (let t = 0; t < L; t++) for (let c = 3; c < N - 3; c++) {
+      const i = c * sc + t * sa;
+      let e = Math.abs(closed[i + sc] - closed[i - sc]) + 0.5 * Math.abs(closed[i + 2 * sc] - closed[i - 2 * sc]);
+      if (V) { const side = Math.min(V[i - 3 * sc], V[i + 3 * sc]), v = (side - V[i]) * 1.6; if (v > e) e = v; } // thin dark line: gutter, page-edge shadow
+      e *= gain; E[i] = e > 255 ? 255 : e;
+    }
+    return E;
+  }
+  /** For every across-position: the best straight line through it (small tilt allowed), scored by its longest supported run. */
+  function scanLines(E, w, h, vertical, thr, t0, t1) {
+    const sc = vertical ? 1 : w, sa = vertical ? w : 1, N = vertical ? w : h, L = vertical ? h : w, mid = (t0 + t1) / 2;
+    const run = new Float32Array(N), kk = new Float32Array(N), score = new Float32Array(N), ra = new Float32Array(N), rb = new Float32Array(N);
+    const nk = Math.max(4, Math.round(L / 16)), step = 2;
+    for (let c0 = 3; c0 < N - 3; c0++) {
+      let bRun = 0, bK = 0, bScore = 0, bA = 0, bB = 0;
+      for (let q = -nk; q <= nk; q++) {
+        const k = 0.28 * q / nk;
+        let cur = 0, sum = 0, gaps = 0, start = t0, best = 0, bestSum = 0, bs = 0, be = 0;
+        for (let t = t0; t < t1; t += step) {
+          const c = Math.round(c0 + k * (t - mid)); let e = 0;
+          if (c >= 1 && c < N - 1) { const i = c * sc + t * sa; e = E[i]; if (E[i - sc] > e) e = E[i - sc]; if (E[i + sc] > e) e = E[i + sc]; }
+          if (e >= thr) { if (!cur) start = t; cur += step; sum += e; gaps = 0; if (cur > best) { best = cur; bestSum = sum; bs = start; be = t; } }
+          else if (cur && ++gaps > 3) { cur = 0; sum = 0; }
+        }
+        const s = best * Math.min(60, bestSum / (best / step || 1));
+        if (s > bScore) { bScore = s; bRun = best; bK = k; bA = bs; bB = be; }
+      }
+      run[c0] = bRun; kk[c0] = bK; score[c0] = bScore; ra[c0] = bA; rb[c0] = bB;
+    }
+    return { run, k: kk, score, a: ra, b: rb, mid };
+  }
+  /** Walk from `from` towards `to` and return the first line whose run is long enough (best of its close neighbours). */
+  function pickLine(S, from, to, needRun) {
+    const dir = to > from ? 1 : -1;
+    for (let c = from; c !== to; c += dir) {
+      if (S.run[c] < needRun) continue;
+      let best = c;
+      for (let j = 1; j <= 5; j++) { const d = c + j * dir; if (d === to || d < 0 || d >= S.run.length) break; if (S.score[d] > S.score[best]) best = d; }
+      return { c: best, k: S.k[best], a: S.a[best], b: S.b[best], mid: S.mid };
+    }
+    return null;
+  }
+  /** Sub-pixel refit of a picked line to the evidence ridge. Returns a point+direction line. */
+  function refineLine(E, w, h, vertical, ln, thr) {
+    const sc = vertical ? 1 : w, sa = vertical ? w : 1, N = vertical ? w : h, pts = [];
+    for (let t = ln.a; t <= ln.b; t += 2) {
+      const c = Math.round(ln.c + ln.k * (t - ln.mid)); let sw = 0, sx = 0;
+      for (let d = -3; d <= 3; d++) { const cc = c + d; if (cc < 0 || cc >= N) continue; const e = E[cc * sc + t * sa]; if (e >= thr * 0.6) { sw += e; sx += e * cc; } }
+      if (sw) { const cc = sx / sw + 0.5; pts.push(vertical ? { x: cc, y: t + 0.5 } : { x: t + 0.5, y: cc }); }
+    }
+    const base = vertical ? { x: ln.c + 0.5, y: ln.mid, dx: ln.k, dy: 1 } : { x: ln.mid, y: ln.c + 0.5, dx: 1, dy: ln.k };
+    if (pts.length < 8) return base;
+    let L = fitLine(pts); const kept = pts.filter(p => lineDist(L, p) <= 1.5);
+    if (kept.length >= 8) L = fitLine(kept);
+    return L;
+  }
+
+  /** Returns { quad: [TL,TR,BR,BL] in px | null, hint: ''|'none'|'small', sides: found count }.
+      mode 'single': the page under the frame centre (gutter is a border). 'spread': both pages (gutter ignored). */
+  function detectQuad(white, w, h, mode) {
     const n = w * h, r = Math.max(2, Math.round(Math.max(w, h) / 64));
-    const a = new Uint8Array(n), b = new Uint8Array(n);
-    morph(white, a, w, h, r, true);   // closing: wipe out text / line art…
-    morph(a, b, w, h, r, false);      // …and restore the page outline
-    const { thr, sep } = otsu(b);
-    if (sep < 28) return { quad: null, hint: 'none' };
+    const a = new Uint8Array(n), closed = new Uint8Array(n);
+    morph(white, a, w, h, r, true); morph(a, closed, w, h, r, false); // text removed, page outline kept
+    const hist = new Uint32Array(256); for (let i = 0; i < n; i += 3) hist[closed[i]]++;
+    let lo = 0, hi = 255, acc = 0; const tot = Math.ceil(n / 3);
+    for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= tot * 0.03) { lo = i; break; } }
+    acc = 0; for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc >= tot * 0.03) { hi = i; break; } }
+    if (hi - lo < 25) return { quad: null, hint: 'none', sides: 0 };
+    const gain = 200 / (hi - lo), spread = mode === 'spread', thr = spread ? 26 : 13;
+    const cx = w >> 1, cy = h >> 1;
 
-    // largest bright connected component
-    const label = new Int32Array(n), stack = new Int32Array(n);
-    let bestLabel = 0, bestArea = 0, cur = 0;
-    for (let s = 0; s < n; s++) {
-      if (label[s] || b[s] <= thr) continue;
-      cur++; let sp = 0, area = 0; stack[sp++] = s; label[s] = cur;
-      while (sp) {
-        const p = stack[--sp]; area++;
-        const x = p % w;
-        if (x > 0 && !label[p - 1] && b[p - 1] > thr) { label[p - 1] = cur; stack[sp++] = p - 1; }
-        if (x < w - 1 && !label[p + 1] && b[p + 1] > thr) { label[p + 1] = cur; stack[sp++] = p + 1; }
-        if (p >= w && !label[p - w] && b[p - w] > thr) { label[p - w] = cur; stack[sp++] = p - w; }
-        if (p < n - w && !label[p + w] && b[p + w] > thr) { label[p + w] = cur; stack[sp++] = p + w; }
-      }
-      if (area > bestArea) { bestArea = area; bestLabel = cur; }
-    }
-    if (bestArea < 0.10 * n) return { quad: null, hint: bestArea > 0.02 * n ? 'small' : 'none' };
+    const Ev = evidence(closed, white, w, h, true, gain, !spread);
+    const Sv = scanLines(Ev, w, h, true, thr, 2, h - 2);
+    const minX = Math.round(w * 0.07), needV = h * 0.38;
+    const left = pickLine(Sv, cx - minX, 2, needV), right = pickLine(Sv, cx + minX, w - 3, needV);
+    const xl = left ? Math.max(0, left.c) : 0, xr = right ? Math.min(w - 1, right.c) : w - 1;
 
-    // boundary points: extremes per row and per column
-    const minX = new Int32Array(h).fill(w), maxX = new Int32Array(h).fill(-1);
-    const minY = new Int32Array(w).fill(h), maxY = new Int32Array(w).fill(-1);
-    let border = 0;
-    for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p++) {
-      if (label[p] !== bestLabel) continue;
-      if (x < minX[y]) minX[y] = x; if (x > maxX[y]) maxX[y] = x;
-      if (y < minY[x]) minY[x] = y; if (y > maxY[x]) maxY[x] = y;
-      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border++;
-    }
-    if (border > 0.22 * (2 * w + 2 * h)) return { quad: null, hint: 'edge' };
-    const pts = [];
-    for (let y = 0; y < h; y++) if (maxX[y] >= 0) { pts.push({ x: minX[y], y: y + 0.5 }); pts.push({ x: maxX[y] + 1, y: y + 0.5 }); }
-    for (let x = 0; x < w; x++) if (maxY[x] >= 0) { pts.push({ x: x + 0.5, y: minY[x] }); pts.push({ x: x + 0.5, y: maxY[x] + 1 }); }
+    const Eh = evidence(closed, white, w, h, false, gain, !spread);
+    const Sh = scanLines(Eh, w, h, false, thr, Math.max(2, xl + 3), Math.min(w - 2, xr - 3));
+    const minY = Math.round(h * 0.07), needH = (xr - xl) * 0.42;
+    const top = pickLine(Sh, cy - minY, 2, needH), bottom = pickLine(Sh, cy + minY, h - 3, needH);
 
-    const rough = maxAreaQuad(convexHull(pts.slice()));
-    if (!rough) return { quad: null, hint: 'none' };
-    let q = orderQuad(rough);
+    const sides = (left ? 1 : 0) + (right ? 1 : 0) + (top ? 1 : 0) + (bottom ? 1 : 0);
+    if (sides < 2 || (!left && !right) || (!top && !bottom)) return { quad: null, hint: 'none', sides };
+    const LL = left ? refineLine(Ev, w, h, true, left, thr) : { x: 0, y: 0, dx: 0, dy: 1 };
+    const LR = right ? refineLine(Ev, w, h, true, right, thr) : { x: w, y: 0, dx: 0, dy: 1 };
+    const LT = top ? refineLine(Eh, w, h, false, top, thr) : { x: 0, y: 0, dx: 1, dy: 0 };
+    const LB = bottom ? refineLine(Eh, w, h, false, bottom, thr) : { x: 0, y: h, dx: 1, dy: 0 };
+    let q = [intersect(LL, LT), intersect(LR, LT), intersect(LR, LB), intersect(LL, LB)];
+    if (q.some(p => !p)) return { quad: null, hint: 'none', sides };
+    q = q.map(p => ({ x: Math.min(w, Math.max(0, p.x)), y: Math.min(h, Math.max(0, p.y)) }));
 
-    // refine each side with a trimmed least-squares line through the real boundary
-    const lines = [];
-    for (let i = 0; i < 4; i++) {
-      const A = q[i], B = q[(i + 1) % 4], len = dist(A, B) || 1;
-      const ux = (B.x - A.x) / len, uy = (B.y - A.y) / len, tol = Math.max(2, 0.02 * len);
-      const seg = { x: A.x, y: A.y, dx: ux, dy: uy };
-      let near = [];
-      for (const p of pts) {
-        const t = ((p.x - A.x) * ux + (p.y - A.y) * uy) / len;
-        if (t > 0.1 && t < 0.9 && lineDist(seg, p) <= tol) near.push(p);
-      }
-      let L = seg;
-      if (near.length >= 6) {
-        L = fitLine(near);
-        const kept = near.filter(p => lineDist(L, p) <= 1.2);
-        if (kept.length >= 6) L = fitLine(kept);
-      }
-      lines.push(L);
-    }
-    const diag = Math.hypot(w, h), refined = [];
-    for (let i = 0; i < 4; i++) {
-      const p = intersect(lines[(i + 3) % 4], lines[i]);
-      refined.push(p && dist(p, q[i]) < 0.12 * diag ? p : q[i]);
-    }
-    q = refined;
-
-    // sanity
     const qa = polyArea(q);
-    if (qa < 0.10 * n) return { quad: null, hint: 'small' };
-    const fill = bestArea / qa;
-    if (fill < 0.72 || fill > 1.2) return { quad: null, hint: 'none' };
+    if (qa < 0.12 * n) return { quad: null, hint: 'small', sides };
     for (let i = 0; i < 4; i++) {
       const p = q[i], a1 = q[(i + 3) % 4], b1 = q[(i + 1) % 4];
       const ang = Math.abs(Math.atan2(cross(p, a1, b1), (a1.x - p.x) * (b1.x - p.x) + (a1.y - p.y) * (b1.y - p.y))) * 180 / Math.PI;
-      if (ang < 40 || ang > 140) return { quad: null, hint: 'none' };
+      if (ang < 55 || ang > 125) return { quad: null, hint: 'none', sides };
     }
-    // tiny inset so no background sliver survives the crop
-    const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4, cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
-    q = q.map(p => ({ x: Math.min(w, Math.max(0, p.x + (cx - p.x) * 0.004)), y: Math.min(h, Math.max(0, p.y + (cy - p.y) * 0.004)) }));
-    return { quad: q, hint: '' };
+    const mx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4, my = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+    q = q.map(p => ({ x: p.x + (mx - p.x) * 0.006, y: p.y + (my - p.y) * 0.006 })); // tiny inset: no border sliver in the crop
+    return { quad: q, hint: '', sides };
   }
 
   root.Vision = { acutance, tileGray, sharpGrid, homography, quadMap, quadSize, detectQuad, percentile };
