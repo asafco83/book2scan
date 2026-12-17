@@ -1,0 +1,11 @@
+{
+  "hosting": {
+    "site": "book2scan",
+    "public": "public",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "headers": [
+      { "source": "**/*.@(html|js|css|webmanifest)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "**", "headers": [{ "key": "Permissions-Policy", "value": "camera=(self)" }] }
+    ]
+  }
+}

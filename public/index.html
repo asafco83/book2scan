@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0c0d0f">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="book2scan">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-180.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/app.css">
+<title>book2scan</title>
+</head>
+<body>
+
+<!-- LIBRARY -->
+<section id="v-library" class="view">
+  <header class="bar">
+    <h1 class="brand">book<span>2</span>scan</h1>
+    <span class="bar-note" id="lib-storage"></span>
+  </header>
+  <main class="scroll">
+    <div id="lib-empty" class="empty" hidden>
+      <div class="empty-art"></div>
+      <h2>No books yet</h2>
+      <p>Start a book, point the camera at a page, and it is captured the moment it is truly sharp.</p>
+    </div>
+    <div id="lib-list" class="book-list"></div>
+  </main>
+  <footer class="dock"><button class="btn primary wide" id="lib-new">New book</button></footer>
+</section>
+
+<!-- BOOK -->
+<section id="v-book" class="view" hidden>
+  <header class="bar">
+    <button class="icon-btn" id="book-back" aria-label="Library"></button>
+    <button class="bar-title" id="book-title"></button>
+    <button class="icon-btn" id="book-menu" aria-label="Book options"></button>
+  </header>
+  <main class="scroll">
+    <div id="book-empty" class="empty" hidden><h2>No pages yet</h2><p>Tap Scan to start capturing this book.</p></div>
+    <div id="book-grid" class="page-grid"></div>
+  </main>
+  <footer class="dock two">
+    <button class="btn" id="book-export">Export PDF</button>
+    <button class="btn primary" id="book-scan">Scan pages</button>
+  </footer>
+</section>
+
+<!-- PAGE -->
+<section id="v-page" class="view" hidden>
+  <header class="bar">
+    <button class="icon-btn" id="page-back" aria-label="Back to book"></button>
+    <div class="bar-title static" id="page-title"></div>
+    <button class="chip" id="page-zoom">1:1</button>
+  </header>
+  <main class="page-stage" id="page-stage">
+    <div class="page-wrap" id="page-wrap"><img id="page-img" alt=""><canvas id="page-map" hidden></canvas></div>
+  </main>
+  <div class="page-info" id="page-info"></div>
+  <footer class="toolbar" id="page-tools"></footer>
+</section>
+
+<!-- SCANNER -->
+<section id="v-scan" class="view scan" hidden>
+  <div class="scan-stage" id="scan-stage">
+    <div class="scan-frame" id="scan-frame">
+      <video id="video" playsinline muted autoplay></video>
+      <svg id="overlay" viewBox="0 0 1 1" preserveAspectRatio="none"><polygon id="ov-quad" points=""/><line id="ov-gutter" x1="0" y1="0" x2="0" y2="0"/></svg>
+      <div class="focus-ring" id="focus-ring" hidden></div>
+    </div>
+    <div class="flash" id="flash"></div>
+    <div class="scan-error" id="scan-error" hidden></div>
+  </div>
+  <header class="scan-top">
+    <button class="icon-btn glass" id="scan-close" aria-label="Done"></button>
+    <div class="scan-head"><div id="scan-title"></div><div id="scan-sub"></div></div>
+    <button class="icon-btn glass" id="scan-torch" aria-label="Torch" hidden></button>
+    <button class="icon-btn glass" id="scan-settings" aria-label="Camera settings"></button>
+  </header>
+  <div class="scan-status">
+    <div class="pill" id="scan-pill">Starting camera…</div>
+    <div class="meter" id="scan-meter"><div class="meter-fill" id="meter-fill"></div><div class="meter-need" id="meter-need"></div></div>
+  </div>
+  <footer class="scan-bottom">
+    <div id="scan-mode"></div>
+    <div class="scan-row">
+      <button class="last-thumb" id="scan-last" aria-label="Review pages"><img id="scan-last-img" alt=""><span id="scan-count">0</span></button>
+      <button class="shutter" id="scan-shutter" aria-label="Capture"><span></span></button>
+      <button class="auto-toggle" id="scan-auto" aria-pressed="true">AUTO</button>
+    </div>
+  </footer>
+</section>
+
+<!-- CROP -->
+<section id="v-crop" class="view scan" hidden>
+  <header class="bar">
+    <button class="btn ghost" id="crop-cancel">Cancel</button>
+    <div class="bar-title static">Adjust corners</div>
+    <button class="btn ghost accent" id="crop-apply">Apply</button>
+  </header>
+  <div class="scan-stage" id="crop-stage">
+    <div class="scan-frame" id="crop-frame">
+      <img id="crop-img" alt="">
+      <svg id="crop-ov" viewBox="0 0 1 1" preserveAspectRatio="none"><polygon id="crop-quad" points=""/></svg>
+      <div class="handle" data-i="0"></div><div class="handle" data-i="1"></div><div class="handle" data-i="2"></div><div class="handle" data-i="3"></div>
+    </div>
+    <canvas class="loupe" id="crop-loupe" width="240" height="240" hidden></canvas>
+  </div>
+  <footer class="dock two">
+    <button class="btn" id="crop-auto">Auto-detect</button>
+    <button class="btn" id="crop-full">Whole photo</button>
+  </footer>
+</section>
+
+<input type="file" id="file-input" accept="image/*" multiple hidden>
+<div id="sheet-root"></div>
+<div id="busy" hidden><div class="spinner"></div><div id="busy-text"></div></div>
+<div id="toast" hidden></div>
+
+<script src="js/vision.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
