@@ -189,3 +189,11 @@ form .field { margin: 0 4px; width: calc(100% - 8px); }
 .shoot-status { min-height: 44px; padding: 6px 20px 0; text-align: center; font-size: 14px; font-weight: 550; color: var(--muted); text-wrap: balance; font-variant-numeric: tabular-nums; }
 .shoot-status.ok { color: var(--ok); } .shoot-status.bad { color: var(--bad); } .shoot-status.warn { color: var(--warn); }
 #v-shoot .dock { display: grid; gap: 4px; }
+
+/* desktop landing: logo, QR code, one line */
+#desk { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 20px; padding: 24px; text-align: center; background: var(--bg); }
+#desk[hidden] { display: none; }
+#desk .brand { flex: none; padding: 0; font-size: 44px; }
+.desk-qr { width: min(280px, 60vmin); height: auto; border-radius: 14px; }
+.desk-text { max-width: 30ch; font-size: 17px; line-height: 1.45; text-wrap: balance; }
+.desk-url { font-size: 14px; color: var(--muted); }
