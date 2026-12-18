@@ -1,6 +1,7 @@
 import { DB, uid } from './db.js';
 import { Camera, DEMO } from './camera.js';
 import { buildPdf } from './pdf.js';
+import { Drive } from './drive.js';
 
 const V = self.Vision;
 const $ = (s) => document.querySelector(s);
@@ -26,6 +27,7 @@ const I = {
   crop: svg('<path d="M7 3v14h14M3 7h14v14"/>'),
   filter: svg('<circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 8h6.9M12 12h8M12 16h6.9"/>'),
   rotate: svg('<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>'),
+  cloud: svg('<path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1 .5 8.5z"/>'),
   map: svg('<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/>'),
 };
 
@@ -166,6 +168,7 @@ const fmtDate = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric
 
 async function openLibrary() {
   freeUrls();
+  autoSync();
   const books = (await DB.all('books')).sort((a, b) => b.updated - a.updated), list = $('#lib-list');
   list.replaceChildren(); $('#lib-empty').hidden = books.length > 0;
   for (const b of books) {
@@ -210,17 +213,88 @@ $('#book-export').onclick = exportPdf;
 $('#book-title').onclick = renameBook;
 async function renameBook() {
   const t = await askText('Rename book', cur.book.title, 'Save'); if (!t) return;
-  cur.book.title = t; await DB.put('books', cur.book); renderBook();
+  cur.book.title = t; await DB.save(cur.book, [], {}); renderBook();
 }
 $('#book-menu').onclick = () => menu(cur.book.title, [
   { label: 'Rename', run: renameBook },
   { label: 'Add photos', note: 'From the library, or the iPhone camera at full sensor resolution', run: () => pickFiles() },
   { label: 'Export PDF', run: exportPdf },
   { label: 'Share page images', run: exportImages },
+  Drive.connected && Drive.isLocalOnly(cur.book.id) ? { label: 'Back up to Google Drive', note: 'This book is on this device only', run: () => { Drive.include(cur.book.id); runSync(true); } } : null,
   { label: 'Delete book', danger: true, run: async () => {
-    if (await confirmSheet('Delete this book?', `“${cur.book.title}” and its ${cur.pages.length} pages will be removed from this device.`, 'Delete book', true)) { await DB.deleteBook(cur.book); openLibrary(); }
+    const synced = Drive.connected && !Drive.isLocalOnly(cur.book.id);
+    if (await confirmSheet('Delete this book?', `“${cur.book.title}” and its ${cur.pages.length} pages will be removed from this device${synced ? ', and moved to the trash in Google Drive' : ''}.`, 'Delete book', true)) { await DB.deleteBook(cur.book); Drive.forget(cur.book.id); openLibrary(); }
   } },
-]);
+].filter(Boolean));
+
+/* =====================================================================
+   GOOGLE DRIVE (optional) — the app is fully usable without it
+   ===================================================================== */
+const cloudBtn = $('#lib-cloud');
+function paintCloud() {
+  if (!Drive.configured) return;
+  cloudBtn.hidden = false; cloudBtn.innerHTML = I.cloud;
+  const s = Drive.status.state;
+  cloudBtn.dataset.state = !Drive.connected ? 'off' : s === 'syncing' ? 'syncing' : s === 'error' ? 'error' : (s === 'auth' || !Drive.ready) ? 'auth' : 'ok';
+}
+Drive.onStatus(() => { paintCloud(); const t = $('#cloud-status'); if (t) t.textContent = cloudLine(); });
+function cloudLine() {
+  const s = Drive.status;
+  if (s.state === 'syncing') return s.text;
+  if (s.state === 'error') return 'Sync failed: ' + s.text;
+  if (!Drive.ready) return 'Sign-in expired — tap Sync now to continue';
+  return Drive.lastSync ? 'Last synced ' + new Date(Drive.lastSync).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not synced yet';
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** Run a sync. `ask` = this is a connect, so books that were never in Drive need the user's yes first. */
+async function runSync(loud, ask) {
+  try {
+    const r = await Drive.sync({
+      skipId: view !== 'library' && cur.book ? cur.book.id : undefined,
+      confirmBackup: ask ? (books) => confirmSheet(`Back up ${plural(books.length, 'book')} to Google Drive?`,
+        `${books.map(b => '“' + b.title + '”').slice(0, 6).join(', ')}${books.length > 6 ? ' and more' : ''} — ${books.length === 1 ? 'this book is' : 'these books are'} only on this device. Backing up uploads the scanned pages to a “book2scan” folder in your Drive. If you cancel, ${books.length === 1 ? 'it stays' : 'they stay'} on this device only.`, 'Back up') : undefined,
+    });
+    if (r.down || r.removed) { if (view === 'library') openLibraryQuiet(); }
+    if (loud) toast(r.up || r.down || r.removed ? ['Synced', r.up ? plural(r.up, 'book') + ' backed up' : '', r.down ? plural(r.down, 'book') + ' downloaded' : '', r.removed ? plural(r.removed, 'book') + ' removed' : ''].filter(Boolean).join(' · ') : 'Everything is in sync', 3500);
+  } catch (e) { if (loud) toast(e.auth ? 'Google sign-in expired — open the cloud menu and tap Sync now' : 'Sync failed: ' + e.message, 5000); else console.warn('sync:', e.message); }
+  paintCloud();
+}
+let lastAuto = 0;
+/** Background sync: only when it can run without asking Google for anything. */
+function autoSync() { if (Drive.ready && Date.now() - lastAuto > 20000) { lastAuto = Date.now(); runSync(false); } }
+async function openLibraryQuiet() { lastAuto = Date.now(); await openLibrary(); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'library') autoSync(); });
+cloudBtn.onclick = () => {
+  Drive.prepare(); // so the sign-in window can open straight from the next tap
+  sheet((box, close) => {
+    box.parentElement.classList.add('from-cloud'); box.classList.add('drive-panel');
+    box.append(el('div', { class: 'drive-head' }, el('div', { class: 'sheet-title' }, 'Google Drive'),
+      el('button', { class: 'icon-btn drive-x', 'aria-label': 'Close', html: I.close, onclick: close })));
+    if (!Drive.connected) {
+      box.append(el('p', { class: 'drive-lead' }, 'Back up your books and open them on your other devices.'),
+        el('p', { class: 'sheet-text' }, 'Optional. Books go to a “book2scan” folder in your Drive. The app can only see the files it creates there. Without it, everything stays on this device.'),
+        el('button', { class: 'btn primary wide', onclick: async () => {
+          try { await Drive.connect(); close(); paintCloud(); toast('Connected as ' + Drive.user.email); runSync(true, true); }
+          catch (e) { toast(e.message, 5000); }
+        } }, 'Connect to Google Drive'));
+    } else {
+      box.append(el('p', { class: 'drive-lead' }, Drive.user.email), el('p', { class: 'sheet-text', id: 'cloud-status' }, cloudLine()),
+        el('button', { class: 'btn primary wide', onclick: async () => {
+          try { if (!Drive.ready) await Drive.renew(); } catch (e) { return toast(e.message, 5000); }
+          paintCloud(); runSync(true, true);
+        } }, 'Sync now'),
+        el('label', { class: 'sheet-item sheet-check' }, el('span', {}, 'Also back up original photos'), el('small', {}, 'Needed to re-crop or change the look on another device. Much larger uploads.'),
+          el('input', { type: 'checkbox', checked: Drive.originals, onchange: (e) => { Drive.originals = e.target.checked; } })),
+        el('button', { class: 'sheet-item danger', onclick: async () => {
+          close();
+          if (await confirmSheet('Disconnect Google Drive?', 'Your books stay on this device and in your Drive. Syncing stops until you connect again.', 'Disconnect', true)) { Drive.disconnect(); paintCloud(); toast('Disconnected'); }
+        } }, 'Disconnect'));
+    }
+  });
+};
+paintCloud();
+// Fetch Google's sign-in script shortly after start, so Connect and Sync now work on the first tap.
+if (Drive.configured) setTimeout(() => Drive.prepare(), 1500);
 
 function offerFiles(title, files) {
   const total = files.reduce((s, f) => s + f.size, 0);
@@ -794,4 +868,4 @@ if (PC) { // on a computer the QR code stays beside the logo, so the phone is al
 }
 if (DESKTOP) { for (const v of document.querySelectorAll('.view')) v.hidden = true; document.querySelector('#desk').hidden = false; }
 else openLibrary().catch((e) => { console.error(e); toast('Storage is unavailable: ' + e.message + '. Private Browsing cannot keep scans.', 6000); show('library'); });
-window.b2s = { S, settings, cam, V, runJob, decodePixels, canvasLimit, shot: handleShot }; // for debugging
+window.b2s = { S, settings, cam, V, runJob, decodePixels, canvasLimit, shot: handleShot, Drive, DB }; // for debugging

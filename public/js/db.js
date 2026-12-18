@@ -49,6 +49,7 @@ export const DB = {
   /** Atomically write page metas + blobs and the updated book record. */
   save(book, pages, blobs) {
     book.updated = Date.now();
+    for (const p of pages) p.rev = book.updated; // lets sync send only the pages that changed
     return tx(['books', 'pages', 'blobs'], 'readwrite', t => {
       const ps = t.objectStore('pages'), bs = t.objectStore('blobs');
       for (const p of pages) ps.put(p);
@@ -70,6 +71,13 @@ export const DB = {
       t.objectStore('books').put(book);
     });
   },
+
+  /** Store pages and blobs exactly as given (data arriving from sync keeps its own times). */
+  write: (pages, blobs) => tx(['pages', 'blobs'], 'readwrite', t => {
+    const ps = t.objectStore('pages'), bs = t.objectStore('blobs');
+    for (const p of pages) ps.put(p);
+    for (const [k, v] of Object.entries(blobs || {})) bs.put(v, k);
+  }),
 
   deleteBlobs: (keys) => tx(['blobs'], 'readwrite', t => { for (const k of keys) t.objectStore('blobs').delete(k); }),
 

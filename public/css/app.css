@@ -214,3 +214,29 @@ form .field { margin: 0 4px; width: calc(100% - 8px); }
   .dock { display: grid; justify-items: center; }
   .dock.two { grid-template-columns: minmax(0, 150px) minmax(0, 210px); justify-content: center; }
 }
+
+/* Google Drive button + sheet */
+.cloud-btn { position: relative; color: var(--muted); }
+.cloud-btn[hidden] { display: none; }
+.cloud-btn::after { content: ''; position: absolute; right: 9px; bottom: 10px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--bg); background: transparent; border-color: transparent; }
+.cloud-btn[data-state="ok"] { color: var(--text); } .cloud-btn[data-state="ok"]::after { background: var(--ok); border-color: var(--bg); }
+.cloud-btn[data-state="auth"]::after { background: var(--warn); border-color: var(--bg); }
+.cloud-btn[data-state="error"]::after { background: var(--bad); border-color: var(--bg); }
+.cloud-btn[data-state="syncing"] { color: var(--accent); animation: cloud-pulse 1.1s ease-in-out infinite; }
+@keyframes cloud-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .cloud-btn[data-state="syncing"] { animation: none; } }
+.sheet-check { position: relative; padding-right: 56px; cursor: pointer; }
+.sheet-check input { position: absolute; right: 16px; top: 50%; translate: 0 -50%; width: 22px; height: 22px; accent-color: var(--accent); }
+
+/* Google Drive panel: a sheet on phones, a popover under the cloud button on a computer */
+.drive-head { display: flex; align-items: center; justify-content: space-between; }
+.drive-x { color: var(--muted); margin: -2px -4px 0 0; }
+.drive-lead { padding: 0 10px 6px; font-size: 17px; font-weight: 650; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
+.drive-panel .btn.wide { width: calc(100% - 20px); margin: 4px 10px 8px; }
+.drive-panel .sheet-text { padding-bottom: 12px; }
+@media (hover: hover) and (pointer: fine) {
+  .sheet-back.from-cloud { align-items: flex-start; justify-content: flex-end; background: rgba(0, 0, 0, .3); }
+  .from-cloud .sheet { width: 360px; max-width: calc(100vw - 24px); margin: calc(54px + var(--st)) calc(12px + var(--sr)) 0 0; padding: 8px 10px 12px; border-radius: 16px; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); transform-origin: top right; animation: drive-pop .16s var(--ease); }
+  .drive-x:hover { color: var(--text); }
+}
+@keyframes drive-pop { from { transform: scale(.94); opacity: 0; } }
