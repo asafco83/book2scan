@@ -197,3 +197,5 @@ form .field { margin: 0 4px; width: calc(100% - 8px); }
 .desk-qr { width: min(280px, 60vmin); height: auto; border-radius: 14px; }
 .desk-text { max-width: 30ch; font-size: 17px; line-height: 1.45; text-wrap: balance; }
 .desk-url { font-size: 14px; color: var(--muted); }
+.desk-open { display: inline-flex; align-items: center; text-decoration: none; color: var(--text); margin-top: 4px; }
+@media (hover: hover) and (pointer: fine) { .desk-open:hover { filter: brightness(1.2); } }
