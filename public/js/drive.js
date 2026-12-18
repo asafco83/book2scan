@@ -16,6 +16,7 @@ const SMALL = 4.5 * 1048576; // above this a file goes up with a resumable uploa
 
 const st = Object.assign({ user: null, token: null, folderId: '', lastSync: 0, originals: false, deleted: [], localOnly: [], map: {} },
   JSON.parse(localStorage.getItem(KEY) || '{}'));
+if (!st.origSet) st.originals = true; // originals are backed up unless the user switched that off themself
 const persist = () => localStorage.setItem(KEY, JSON.stringify(st));
 
 class AuthNeeded extends Error { constructor() { super('Google sign-in is needed again'); this.auth = true; } }
@@ -229,7 +230,7 @@ export const Drive = {
   get lastSync() { return st.lastSync; },
   get status() { return status; },
   get originals() { return st.originals; },
-  set originals(v) { st.originals = !!v; persist(); },
+  set originals(v) { st.originals = !!v; st.origSet = true; persist(); },
   isLocalOnly: (id) => st.localOnly.includes(id),
   /** Load Google's sign-in script ahead of the tap that will use it. */
   prepare: () => (GOOGLE_CLIENT_ID ? loadGis().catch(() => {}) : Promise.resolve()),

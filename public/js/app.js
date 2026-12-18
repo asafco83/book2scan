@@ -67,8 +67,9 @@ function menu(title, items) {
     box.append(el('button', { class: 'sheet-item cancel', onclick: close }, 'Cancel'));
   });
 }
-function confirmSheet(title, text, okLabel, danger) {
+function confirmSheet(title, text, okLabel, danger, fromCloud) {
   return new Promise((res) => sheet((box, close) => {
+    if (fromCloud) box.parentElement.classList.add('from-cloud'); // account messages open under the cloud button on a computer
     box.append(el('div', { class: 'sheet-title' }, title), text ? el('p', { class: 'sheet-text' }, text) : null,
       el('button', { class: 'sheet-item' + (danger ? ' danger' : ' active'), onclick: () => { close(); res(true); } }, okLabel),
       el('button', { class: 'sheet-item cancel', onclick: () => { close(); res(false); } }, 'Cancel'));
@@ -252,7 +253,7 @@ async function runSync(loud, ask) {
     const r = await Drive.sync({
       skipId: view !== 'library' && cur.book ? cur.book.id : undefined,
       confirmBackup: ask ? (books) => confirmSheet(`Back up ${plural(books.length, 'book')} to Google Drive?`,
-        `${books.map(b => '“' + b.title + '”').slice(0, 6).join(', ')}${books.length > 6 ? ' and more' : ''} — ${books.length === 1 ? 'this book is' : 'these books are'} only on this device. Backing up uploads the scanned pages to a “book2scan” folder in your Drive. If you cancel, ${books.length === 1 ? 'it stays' : 'they stay'} on this device only.`, 'Back up') : undefined,
+        `${books.map(b => '“' + b.title + '”').slice(0, 6).join(', ')}${books.length > 6 ? ' and more' : ''} — ${books.length === 1 ? 'this book is' : 'these books are'} only on this device. Backing up uploads the scanned pages to a “book2scan” folder in your Drive. If you cancel, ${books.length === 1 ? 'it stays' : 'they stay'} on this device only.`, 'Back up', false, true) : undefined,
     });
     if (r.down || r.removed) { if (view === 'library') openLibraryQuiet(); }
     if (loud) toast(r.up || r.down || r.removed ? ['Synced', r.up ? plural(r.up, 'book') + ' backed up' : '', r.down ? plural(r.down, 'book') + ' downloaded' : '', r.removed ? plural(r.removed, 'book') + ' removed' : ''].filter(Boolean).join(' · ') : 'Everything is in sync', 3500);
@@ -287,7 +288,7 @@ cloudBtn.onclick = () => {
           el('input', { type: 'checkbox', checked: Drive.originals, onchange: (e) => { Drive.originals = e.target.checked; } })),
         el('button', { class: 'sheet-item danger', onclick: async () => {
           close();
-          if (await confirmSheet('Disconnect Google Drive?', 'Your books stay on this device and in your Drive. Syncing stops until you connect again.', 'Disconnect', true)) { Drive.disconnect(); paintCloud(); toast('Disconnected'); }
+          if (await confirmSheet('Disconnect Google Drive?', 'Your books stay on this device and in your Drive. Syncing stops until you connect again.', 'Disconnect', true, true)) { Drive.disconnect(); paintCloud(); toast('Disconnected'); }
         } }, 'Disconnect'));
     }
   });
