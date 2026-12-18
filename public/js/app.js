@@ -785,7 +785,13 @@ $('#crop-apply').onclick = () => {
 for (const [id, icon] of [['book-back', I.back], ['book-menu', I.more], ['page-back', I.back], ['scan-close', I.close], ['shoot-back', I.back], ['scan-torch', I.torch], ['scan-settings', I.sliders]]) $('#' + id).innerHTML = icon;
 if ('serviceWorker' in navigator && !DEMO && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // A computer has no page camera: show only the QR code that opens the app on a phone. (?app or ?demo runs the app anyway.)
-const DESKTOP = matchMedia('(hover: hover) and (pointer: fine)').matches && !/[?&](app|demo)\b/.test(location.search);
+const PC = matchMedia('(hover: hover) and (pointer: fine)').matches, DESKTOP = PC && !/[?&](app|demo)\b/.test(location.search);
+if (PC) { // on a computer the QR code stays beside the logo, so the phone is always one scan away
+  const q = document.querySelector('#lib-qr'), svg = () => document.querySelector('#desk .desk-qr').cloneNode(true);
+  const big = document.createElement('span'); big.className = 'lib-qr-pop';
+  const note = document.createElement('span'); note.textContent = "Scan with your phone's camera to open the book scanner.";
+  big.append(svg(), note); q.append(svg(), big); q.hidden = false;
+}
 if (DESKTOP) { for (const v of document.querySelectorAll('.view')) v.hidden = true; document.querySelector('#desk').hidden = false; }
 else openLibrary().catch((e) => { console.error(e); toast('Storage is unavailable: ' + e.message + '. Private Browsing cannot keep scans.', 6000); show('library'); });
 window.b2s = { S, settings, cam, V, runJob, decodePixels, canvasLimit, shot: handleShot }; // for debugging
