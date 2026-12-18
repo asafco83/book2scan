@@ -52,28 +52,52 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 function busy(text) { $('#busy').hidden = !text; $('#busy-text').textContent = text || ''; }
-function sheet(build) {
+// On a computer, a sheet opened from a control at the top of the page (menu, title, cloud) appears next to that
+// control; everything opened from the bottom buttons, and everything on a phone, stays a bottom sheet.
+const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
+let lastClick = null; // { rect, at } of the control that was just clicked
+document.addEventListener('click', (e) => {
+  const inSheet = e.target.closest?.('.sheet-back');
+  if (inSheet) { lastClick = inSheet._anchor ? { rect: inSheet._anchor, at: performance.now(), force: true } : null; return; } // a follow-up sheet stays where its parent was
+  const c = e.target.closest?.('button, a, label, .bar-title');
+  lastClick = c ? { rect: c.getBoundingClientRect(), at: performance.now() } : null;
+}, true);
+function sheet(build, anchorEl) {
   const back = el('div', { class: 'sheet-back' }), box = el('div', { class: 'sheet' });
   const close = () => back.remove();
+  if (finePointer.matches) {
+    const recent = lastClick && performance.now() - lastClick.at < 700 ? lastClick : null;
+    const a = anchorEl ? anchorEl.getBoundingClientRect() : recent ? recent.rect : null, force = !!anchorEl || !!recent?.force;
+    if (a && a.width && (force || a.bottom < innerHeight * 0.3)) {
+      back._anchor = a; back.classList.add('anchored');
+      const up = a.bottom > innerHeight * 0.55; // low on the page: open upward
+      const top = Math.round(a.bottom + 6), cx = a.left + a.width / 2, right = cx > innerWidth / 2, mid = Math.abs(cx - innerWidth / 2) < innerWidth * 0.15;
+      if (up) { box.style.bottom = Math.round(innerHeight - a.top + 6) + 'px'; box.style.maxHeight = Math.round(a.top - 18) + 'px'; }
+      else { box.style.top = top + 'px'; box.style.maxHeight = `calc(100dvh - ${top + 12}px)`; }
+      if (mid) box.style.left = Math.max(12, Math.round(cx - 180)) + 'px'; // a centred control (the book title): centre under it
+      else if (right) box.style.right = Math.max(12, Math.round(innerWidth - a.right)) + 'px'; else box.style.left = Math.max(12, Math.round(a.left)) + 'px';
+      box.style.transformOrigin = (up ? 'bottom ' : 'top ') + (mid ? 'center' : right ? 'right' : 'left');
+    }
+  }
+  lastClick = null;
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
   back.append(box); build(box, close); $('#sheet-root').append(back);
   return close;
 }
-function menu(title, items) {
+function menu(title, items, anchorEl) {
   sheet((box, close) => {
     if (title) box.append(el('div', { class: 'sheet-title' }, title));
     for (const it of items) box.append(el('button', { class: 'sheet-item' + (it.danger ? ' danger' : '') + (it.active ? ' active' : ''), onclick: () => { close(); it.run(); } },
       el('span', {}, it.label), it.note ? el('small', {}, it.note) : null));
     box.append(el('button', { class: 'sheet-item cancel', onclick: close }, 'Cancel'));
-  });
+  }, anchorEl);
 }
 function confirmSheet(title, text, okLabel, danger, fromCloud) {
   return new Promise((res) => sheet((box, close) => {
-    if (fromCloud) box.parentElement.classList.add('from-cloud'); // account messages open under the cloud button on a computer
     box.append(el('div', { class: 'sheet-title' }, title), text ? el('p', { class: 'sheet-text' }, text) : null,
       el('button', { class: 'sheet-item' + (danger ? ' danger' : ' active'), onclick: () => { close(); res(true); } }, okLabel),
       el('button', { class: 'sheet-item cancel', onclick: () => { close(); res(false); } }, 'Cancel'));
-  }));
+  }, fromCloud ? $('#lib-cloud') : undefined)); // account messages open under the cloud button on a computer
 }
 function askText(title, value, okLabel) {
   return new Promise((res) => sheet((box, close) => {
@@ -175,8 +199,12 @@ async function openLibrary() {
   for (const b of books) {
     const img = el('img', { alt: '', loading: 'lazy' });
     if (b.pageIds[0]) blobUrl('thumb:' + b.pageIds[0]).then(u => { if (u) img.src = u; });
-    list.append(el('button', { class: 'book-card', onclick: () => openBook(b.id) }, el('div', { class: 'cover' }, img),
-      el('div', { class: 'bc-meta' }, el('div', { class: 'bc-title' }, b.title), el('div', { class: 'bc-sub' }, `${b.pageIds.length} page${b.pageIds.length === 1 ? '' : 's'} · ${fmtDate(b.updated)}`))));
+    const more = el('button', { class: 'icon-btn bc-more', 'aria-label': 'Options for ' + b.title, html: I.more, onclick: async () => {
+      cur = { book: b, pages: await DB.pagesOf(b), idx: 0 }; // the book's actions work on `cur`, without opening the book
+      menu(b.title, bookActions(), more);
+    } });
+    list.append(el('div', { class: 'book-row' }, el('button', { class: 'book-card', onclick: () => openBook(b.id) }, el('div', { class: 'cover' }, img),
+      el('div', { class: 'bc-meta' }, el('div', { class: 'bc-title' }, b.title), el('div', { class: 'bc-sub' }, `${b.pageIds.length} page${b.pageIds.length === 1 ? '' : 's'} · ${fmtDate(b.updated)}`))), more));
   }
   navigator.storage?.estimate?.().then(e => { if (e?.usage) $('#lib-storage').textContent = (e.usage / 1048576 < 1000 ? (e.usage / 1048576).toFixed(0) + ' MB' : (e.usage / 1073741824).toFixed(1) + ' GB') + ' stored'; }).catch(() => {});
   show('library');
@@ -214,19 +242,22 @@ $('#book-export').onclick = exportPdf;
 $('#book-title').onclick = renameBook;
 async function renameBook() {
   const t = await askText('Rename book', cur.book.title, 'Save'); if (!t) return;
-  cur.book.title = t; await DB.save(cur.book, [], {}); renderBook();
+  cur.book.title = t; await DB.save(cur.book, [], {}); refreshBookView();
 }
-$('#book-menu').onclick = () => menu(cur.book.title, [
+const refreshBookView = () => (view === 'book' ? renderBook() : view === 'library' ? openLibrary() : null);
+/** Actions on the whole book in `cur`. Used by the ⋯ in the book and by the ⋯ on each book of the main screen. */
+const bookActions = () => [
   { label: 'Rename', run: renameBook },
   { label: 'Add photos', note: 'From the library, or the iPhone camera at full sensor resolution', run: () => pickFiles() },
-  { label: 'Export PDF', run: exportPdf },
-  { label: 'Share page images', run: exportImages },
+  cur.pages.length ? { label: 'Export PDF', run: exportPdf } : null,
+  cur.pages.length ? { label: 'Share page images', run: exportImages } : null,
   Drive.connected && Drive.isLocalOnly(cur.book.id) ? { label: 'Back up to Google Drive', note: 'This book is on this device only', run: () => { Drive.include(cur.book.id); runSync(true); } } : null,
   { label: 'Delete book', danger: true, run: async () => {
     const synced = Drive.connected && !Drive.isLocalOnly(cur.book.id);
     if (await confirmSheet('Delete this book?', `“${cur.book.title}” and its ${cur.pages.length} pages will be removed from this device${synced ? ', and moved to the trash in Google Drive' : ''}.`, 'Delete book', true)) { await DB.deleteBook(cur.book); Drive.forget(cur.book.id); openLibrary(); }
   } },
-].filter(Boolean));
+].filter(Boolean);
+$('#book-menu').onclick = () => menu(cur.book.title, bookActions());
 
 /* =====================================================================
    GOOGLE DRIVE (optional) — the app is fully usable without it
@@ -268,7 +299,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && vi
 cloudBtn.onclick = () => {
   Drive.prepare(); // so the sign-in window can open straight from the next tap
   sheet((box, close) => {
-    box.parentElement.classList.add('from-cloud'); box.classList.add('drive-panel');
+    box.classList.add('drive-panel');
     box.append(el('div', { class: 'drive-head' }, el('div', { class: 'sheet-title' }, 'Google Drive'),
       el('button', { class: 'icon-btn drive-x', 'aria-label': 'Close', html: I.close, onclick: close })));
     if (!Drive.connected) {
@@ -291,7 +322,7 @@ cloudBtn.onclick = () => {
           if (await confirmSheet('Disconnect Google Drive?', 'Your books stay on this device and in your Drive. Syncing stops until you connect again.', 'Disconnect', true, true)) { Drive.disconnect(); paintCloud(); toast('Disconnected'); }
         } }, 'Disconnect'));
     }
-  });
+  }, cloudBtn);
 };
 paintCloud();
 // Fetch Google's sign-in script shortly after start, so Connect and Sync now work on the first tap.
@@ -691,7 +722,7 @@ fileInput.onchange = async () => {
     } catch (e) { toast('Could not read photo: ' + (e.message || e), 5000); }
   }
   busy(false);
-  if (view === 'scan') { if (replaceId && added) return closeScanner(); updateScanHead(); } else if (view === 'book') renderBook();
+  if (view === 'scan') { if (replaceId && added) return closeScanner(); updateScanHead(); } else refreshBookView();
   if (added) toast(`${added} photo${added === 1 ? '' : 's'} added`);
 };
 

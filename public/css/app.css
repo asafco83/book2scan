@@ -235,8 +235,14 @@ form .field { margin: 0 4px; width: calc(100% - 8px); }
 .drive-panel .btn.wide { width: calc(100% - 20px); margin: 4px 10px 8px; }
 .drive-panel .sheet-text { padding-bottom: 12px; }
 @media (hover: hover) and (pointer: fine) {
-  .sheet-back.from-cloud { align-items: flex-start; justify-content: flex-end; background: rgba(0, 0, 0, .3); }
-  .from-cloud .sheet { width: 360px; max-width: calc(100vw - 24px); margin: calc(54px + var(--st)) calc(12px + var(--sr)) 0 0; padding: 8px 10px 12px; border-radius: 16px; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); transform-origin: top right; animation: drive-pop .16s var(--ease); }
+  .sheet-back.anchored { display: block; background: rgba(0, 0, 0, .3); }
+  .anchored .sheet { position: absolute; width: 360px; max-width: calc(100vw - 24px); padding: 8px 10px 12px; border-radius: 16px; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); animation: drive-pop .16s var(--ease); }
   .drive-x:hover { color: var(--text); }
 }
 @keyframes drive-pop { from { transform: scale(.94); opacity: 0; } }
+
+/* book options on the main screen */
+.book-row { position: relative; }
+.book-row .book-card { padding-right: 60px; }
+.bc-more { position: absolute; right: 8px; top: 50%; translate: 0 -50%; color: var(--muted); }
+@media (hover: hover) and (pointer: fine) { .bc-more:hover { color: var(--text); background: var(--surface2); } }
